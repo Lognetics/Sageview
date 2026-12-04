@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { parseEnquiry, validateEnquiry } from "@/lib/enquiry";
-import { deliverEnquiry } from "@/lib/enquiry-delivery";
+import { deliverEnquiry, relayRecipient } from "@/lib/enquiry-delivery";
 
 /** Never prerendered, never cached: this route only ever handles POSTs. */
 export const dynamic = "force-dynamic";
@@ -53,6 +53,15 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: true }, { status: 200 });
   }
 
+  if (result.status === "relay") {
+    // Checked and accepted, but not sent: the browser relays it. `ok` stays
+    // false so nothing can mistake this for a delivery.
+    return NextResponse.json(
+      { ok: false, reason: "relay", relayTo: result.to },
+      { status: 200 },
+    );
+  }
+
   if (result.status === "notConfigured") {
     // 503, not 200. The message is written for the visitor, not the developer.
     return NextResponse.json(
@@ -73,6 +82,9 @@ export async function POST(request: Request) {
     {
       ok: false,
       reason: "delivery",
+      // A configured route that is down should not cost anyone their enquiry:
+      // the browser relay takes over unless it has been switched off.
+      relayTo: relayRecipient() ?? undefined,
       message:
         "Something went wrong on our side and your enquiry didn't reach us. Please try again, or email us directly.",
     },

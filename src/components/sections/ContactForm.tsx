@@ -9,6 +9,7 @@ import {
   type EnquiryErrors,
   type EnquiryValues,
 } from "@/lib/enquiry";
+import { relayFromBrowser } from "@/lib/enquiry-relay";
 import {
   BRIEF_ACCEPT,
   budgetBands,
@@ -29,8 +30,9 @@ type Status =
  * Project enquiry form.
  *
  * States: idle → submitting → success | error. The success state is only ever
- * reached on a 200 from the API, which itself only returns 200 once the
- * enquiry has actually been delivered. Nothing here pretends.
+ * reached once the enquiry has actually been delivered: either the API says
+ * it sent it, or the API accepted it and the relay confirmed the hand-off
+ * from this browser. Nothing here pretends.
  *
  * Validation runs on blur once a field has been touched, then on every change
  * for fields already showing an error, so the form corrects itself as you fix
@@ -93,10 +95,26 @@ export function ContactForm() {
       });
 
       const payload = (await response.json().catch(() => null)) as
-        | { ok?: boolean; message?: string; errors?: EnquiryErrors; reason?: string }
+        | {
+            ok?: boolean;
+            message?: string;
+            errors?: EnquiryErrors;
+            reason?: string;
+            relayTo?: string;
+          }
         | null;
 
-      if (response.ok && payload?.ok) {
+      let delivered = response.ok && payload?.ok === true;
+
+      // The server has checked the enquiry and handed delivery to us, either
+      // because that is the configured route or because its own one failed.
+      if (!delivered && payload?.relayTo) {
+        const relayed = await relayFromBrowser(values, payload.relayTo);
+        delivered = relayed.ok;
+        if (!relayed.ok) console.error("[contact] relay failed:", relayed.reason);
+      }
+
+      if (delivered) {
         setStatus({ kind: "success" });
         setValues(emptyEnquiry);
         setErrors({});
@@ -110,7 +128,7 @@ export function ContactForm() {
         kind: "error",
         message:
           payload?.message ??
-          "We couldn't send that just now. Please try again in a moment.",
+          "We couldn't send that just now. Please try again in a moment, or email us directly.",
         showEmailFallback: payload?.reason !== "validation",
       });
     } catch {
